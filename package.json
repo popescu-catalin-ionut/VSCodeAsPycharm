@@ -1,8 +1,8 @@
 {
   "name": "aspycharm",
   "displayName": "AsPycharm",
-  "description": "Compare Folders (moshfeu/vscode-compare-folders) + Refresh Explorer in the Explorer context menu + PyCharm-like Python snippets (un4gt/pycharm-like-snippets) + PyCharm-style run configurations (yingbo/charmrun) + Ctrl+Click links in Python docstrings and comments (rufatpro py-doc-links) + a PyCharm-style Debug panel + Git blame annotations in the gutter (lkqm/vscode-gitblame-annotations), as one extension.",
-  "version": "2.5.0",
+  "description": "Compare Folders (moshfeu/vscode-compare-folders) + Refresh Explorer in the Explorer context menu + PyCharm-like Python snippets (un4gt/pycharm-like-snippets) + PyCharm-style run configurations (yingbo/charmrun) + Ctrl+Click links in Python docstrings and comments (rufatpro py-doc-links) + a PyCharm-style Debug panel + Git blame annotations in the gutter (lkqm/vscode-gitblame-annotations) + PyCharm-style diffs: revert a change into your version, edit your version, as one extension.",
+  "version": "2.6.0",
   "repository": {
     "type": "git",
     "url": "http://192.168.3.241:3000/catalinpop/VSCodeAsPycharm"
@@ -328,7 +328,8 @@
       }
     ],
     "configurationDefaults": {
-      "git.mergeEditor": true
+      "git.mergeEditor": true,
+      "diffEditor.codeLens": true
     },
     "menus": {
       "commandPalette": [
@@ -435,6 +436,14 @@
         {
           "command": "aspycharm.gitBlame.hide",
           "when": "aspycharm.gitBlame.canHide"
+        },
+        {
+          "command": "aspycharm.diff.revertChange",
+          "when": "aspycharm.diff.canRevert"
+        },
+        {
+          "command": "aspycharm.diff.compareWithLocal",
+          "when": "aspycharm.diff.canCompareWithLocal"
         }
       ],
       "editor/lineNumber/context": [
@@ -600,6 +609,18 @@
           "command": "charmrun.modifyFileConfiguration",
           "when": "editorLangId == python && resourceScheme == file",
           "group": "1_charmrun@3"
+        },
+        {
+          "command": "aspycharm.diff.revertChange",
+          "when": "isInDiffEditor && aspycharm.diff.canRevert",
+          "group": "1_diff@1"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "aspycharm.diff.compareWithLocal",
+          "when": "aspycharm.diff.canCompareWithLocal",
+          "group": "navigation@-1"
         }
       ]
     },
@@ -925,6 +946,17 @@
         "command": "aspycharm.gitBlame.viewLineHistory",
         "title": "Git: View Line History",
         "category": "AsPycharm"
+      },
+      {
+        "command": "aspycharm.diff.revertChange",
+        "title": "Diff: Revert Change (take the left side)",
+        "category": "AsPycharm"
+      },
+      {
+        "command": "aspycharm.diff.compareWithLocal",
+        "title": "Diff: Compare with Your Version (editable)",
+        "category": "AsPycharm",
+        "icon": "$(edit)"
       }
     ],
     "viewsContainers": {

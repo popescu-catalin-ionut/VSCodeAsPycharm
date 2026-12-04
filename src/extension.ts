@@ -16,6 +16,7 @@ import { activateCharmRun } from './charmrun/activate';
 import { registerPyDocLinks } from './pyDocLinks/provider';
 import { registerDebugPanel } from './debugPanel/provider';
 import { registerGitBlame } from './gitBlame/annotations';
+import { registerDiffRevert } from './diffRevert/provider';
 
 export async function activate(context: ExtensionContext) {
   // PyCharm-style run configurations (from yingbo/charmrun); first, so an early return below cannot skip it.
@@ -61,6 +62,7 @@ export async function activate(context: ExtensionContext) {
       commands.registerCommand(CLEAR_RECENT_COMPARES, globalState.clear),
       registerPrintExpression(),
       registerPyDocLinks(),
+      registerDiffRevert(),
   );
   const {folderLeft, folderRight} = getConfiguration('folderLeft', 'folderRight', 'ignoreExtension');
   if (folderLeft || folderRight)

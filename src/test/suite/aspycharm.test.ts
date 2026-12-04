@@ -26,6 +26,6 @@ suite('AsPycharm: Git merge editor by default', () => {
 
   test('it is only a default: a user setting still wins, and the setting itself stays VS Code\'s', () => {
     const pkg = extensions.getExtension('catalinpop.aspycharm')!.packageJSON.contributes;
-    assert.deepStrictEqual(pkg.configurationDefaults, { 'git.mergeEditor': true });
+    assert.deepStrictEqual(pkg.configurationDefaults, { 'git.mergeEditor': true, 'diffEditor.codeLens': true });
   });
 });

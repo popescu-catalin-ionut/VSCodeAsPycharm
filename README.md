@@ -13,6 +13,7 @@ It merges six extensions and plugins, each reviewed line by line (the first two 
 | **Python Doc Links** | [rufatpro/plugins `jetbrains/py-doc-links`](https://github.com/rufatpro/plugins/tree/main/jetbrains/py-doc-links) 0.2.10 (MIT, licence in `resources/pyDocLinks/`), a JetBrains plugin rewritten in TypeScript from commit `bae1de9` into `src/pyDocLinks/` | **Ctrl+Click** on `file.py` and Sphinx references (`:py:func:`, `:class:`, ...) in docstrings and comments |
 | **PyCharm-style Debug panel** | our own, in `src/debugPanel/` | PyCharm's Debug tool window: session tabs, Threads & Variables, Console, the debug toolbar |
 | **Git Blame Annotations** | [lkqm/vscode-gitblame-annotations](https://github.com/lkqm/vscode-gitblame-annotations) 0.5.3 (MIT, licence in `resources/gitBlame/`), ported at commit `cc2c600` into `src/gitBlame/` | PyCharm's *Annotate with Git Blame*: date and author of each line in the gutter, the commit on hover, line history |
+| **PyCharm-style diff** | our own, in `src/diffRevert/` | **≫ Revert** on each change of a diff, and *Compare with Your Version* to edit the right side of a commit's diff |
 
 Our changes on top of upstream: the extension ID is `catalinpop.aspycharm` (so the Marketplace never auto-updates it
 over our build), the Refresh Explorer menu entry, and these fixes (each with a test that fails on upstream's code):
@@ -260,6 +261,27 @@ Combination*, or edit the Result, then **Complete Merge**. This is PyCharm's *Re
 form. Only the default changes: `"git.mergeEditor": false` in your settings still wins. Without the setting the merge
 editor was already there (the *Resolve in Merge Editor* button on a conflicted file); the setting makes it the way
 conflicted files open. It is for conflicts git reports in VS Code; `git mergetool` on the command line does not use it.
+
+### PyCharm-style diff: revert a change, edit your version
+
+PyCharm's diff viewer has a **≫** arrow on each change of the left side that copies it into *Your version*, and the
+right side can be edited. In VS Code, a diff of a commit (from the Source Control Graph, the Timeline, Line History)
+has two read-only sides, so nothing can be edited or taken back. Our own code, in `src/diffRevert/`:
+
+| Where | What it does |
+|---|---|
+| **≫ Revert** / **≫ Restore** / **≫ Remove** above each change on the left side | Copies that change into the right side: replaced lines are put back, deleted lines restored, added lines removed. Shown when the right side is a file you can edit (the working tree diff, *Compare with Your Version*, Compare Folders diffs). The file is changed in the editor, not saved: **Ctrl+Z** undoes it, **Ctrl+S** keeps it |
+| Right-click in a diff > **Diff: Revert Change (take the left side)** | The same, for the change under the cursor (either side) |
+| **Compare with Your Version** (pencil button in the title bar of a read-only diff or of a file at a revision) | Opens the left (older) revision against your local file, so the right side is editable and has the ≫ lenses. The tab is titled `file.py (1234abcd) ↔ Your version` |
+
+The lenses are CodeLens, so AsPycharm changes the default of VS Code's `diffEditor.codeLens` to on; other extensions'
+CodeLens (tests, references) then also show in diffs. `"diffEditor.codeLens": false` in your settings hides them; the
+right-click command still works. VS Code's own revert arrow, shown when the mouse is over the gap between the two
+sides, does the same as ≫ Revert. Changes are found with a line diff (Myers); on a very different file (over 2000 changed
+lines) the whole differing middle is one change. A diff opened in VS Code's multi-file diff editor (a whole commit) is
+not covered: open the file's own diff from it.
+
+Tests: `src/test/suite/diffRevert.test.ts`, in real diff editors (a revision provider stands in for git).
 
 ## Install on a machine (no Node needed)
 
