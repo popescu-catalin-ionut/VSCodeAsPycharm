@@ -8,6 +8,7 @@ import {
 import { applyHunk, diffLines, DiffSide, hunkAtLine, isLineHunk, LineHunk, sameHunk, splitLines } from '../services/lineDiff';
 import { minimalReplacement } from '../utils/text';
 import { log } from '../services/logger';
+import { parseGitQuery, unstageHunk } from './gitIndex';
 
 export const DIFF_REVERT_COMMANDS = {
   revertChange: 'aspycharm.diff.revertChange',
@@ -40,6 +41,21 @@ export function isWritable(uri: Uri): boolean {
 
 const sameUri = (a: Uri, b: Uri): boolean => a.toString() === b.toString();
 
+export type RevertKind = 'file' | 'index';
+
+/** What ≫ changes in this diff: your file, or for a staged diff (HEAD ↔ Index, from Source Control) git's index. */
+export function revertKindOf(pair: DiffPair): RevertKind | undefined {
+  if (isWritable(pair.modified)) {
+    return 'file';
+  }
+  if (pair.modified.scheme !== 'git' || pair.original.scheme !== 'git') {
+    return undefined;
+  }
+  const staged = parseGitQuery(pair.modified.query);
+  const base = parseGitQuery(pair.original.query);
+  return staged?.ref === '' && base && base.ref !== '' && base.ref !== '~' ? 'index' : undefined;
+}
+
 function diffInputs(): TabInputTextDiff[] {
   const groups = window.tabGroups.all;
   const active = groups.map((g) => g.activeTab?.input);
@@ -47,9 +63,9 @@ function diffInputs(): TabInputTextDiff[] {
   return [...active, ...rest].filter((input): input is TabInputTextDiff => input instanceof TabInputTextDiff);
 }
 
-/** An open diff, with an editable right side, that shows this document on the given side. */
+/** An open diff whose right side ≫ can change (a file, or the index), that shows this document on the given side. */
 export function findDiffPair(uri: Uri, side: DiffSide): DiffPair | undefined {
-  const input = diffInputs().find((d) => isWritable(d.modified) && sameUri(d[side], uri));
+  const input = diffInputs().find((d) => sameUri(d[side], uri) && revertKindOf(d) !== undefined);
   return input && { original: input.original, modified: input.modified };
 }
 
@@ -61,7 +77,10 @@ async function documentsOf(pair: DiffPair): Promise<[TextDocument, TextDocument]
   return Promise.all([workspace.openTextDocument(pair.original), workspace.openTextDocument(pair.modified)]);
 }
 
-function lensTitle(hunk: LineHunk): { title: string; tooltip: string } {
+function lensTitle(hunk: LineHunk, kind: RevertKind): { title: string; tooltip: string } {
+  if (kind === 'index') {
+    return { title: '≫ Unstage', tooltip: 'Put these lines back into the staged version (the index); your file is not changed' };
+  }
   if (hunk.modifiedStart === hunk.modifiedEnd) {
     return { title: '≫ Restore', tooltip: 'Put these lines back into your version' };
   }
@@ -81,7 +100,8 @@ export class DiffRevertCodeLensProvider implements CodeLensProvider, Disposable 
 
   async provideCodeLenses(document: TextDocument, token?: CancellationToken): Promise<CodeLens[]> {
     const pair = findDiffPair(document.uri, 'original');
-    if (!pair) {
+    const kind = pair && revertKindOf(pair);
+    if (!pair || !kind) {
       return [];
     }
     const modified = await workspace.openTextDocument(pair.modified);
@@ -91,7 +111,7 @@ export class DiffRevertCodeLensProvider implements CodeLensProvider, Disposable 
     const lastLine = Math.max(document.lineCount - 1, 0);
     return diffLines(linesOf(document), linesOf(modified)).map((hunk) => {
       const line = Math.min(hunk.originalStart, lastLine);
-      const { title, tooltip } = lensTitle(hunk);
+      const { title, tooltip } = lensTitle(hunk, kind);
       return new CodeLens(new Range(line, 0, line, 0), {
         title, tooltip, command: DIFF_REVERT_COMMANDS.revertChange, arguments: [pair.original, pair.modified, hunk],
       });
@@ -119,6 +139,24 @@ async function changeAtCursor(): Promise<ChangeTarget | undefined> {
   return hunk && { pair, hunk };
 }
 
+async function unstage(pair: DiffPair, hunk: LineHunk): Promise<boolean> {
+  const base = parseGitQuery(pair.original.query);
+  const staged = parseGitQuery(pair.modified.query);
+  if (!base || !staged) {
+    return false;
+  }
+  try {
+    if (await unstageHunk(base, staged.file, hunk)) {
+      return true;
+    }
+    window.showInformationMessage('This change is no longer staged as shown: the index changed since.');
+  } catch (e) {
+    log('diffRevert: unstaging a change failed', e);
+    window.showErrorMessage(`Could not unstage the change: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return false;
+}
+
 /** Copies one change of the left side into the right side (the lens passes it; without arguments, the change at the cursor). */
 export async function revertChange(original?: unknown, modified?: unknown, hunk?: unknown): Promise<boolean> {
   const target: ChangeTarget | undefined = original instanceof Uri && modified instanceof Uri && isLineHunk(hunk)
@@ -128,9 +166,13 @@ export async function revertChange(original?: unknown, modified?: unknown, hunk?
     window.showInformationMessage('Put the cursor on a changed line of a diff whose right side you can edit.');
     return false;
   }
-  if (!isWritable(target.pair.modified)) {
+  const kind = revertKindOf(target.pair);
+  if (!kind) {
     window.showInformationMessage('The right side of this diff is read-only. Use "Compare with Your Version" first.');
     return false;
+  }
+  if (kind === 'index') {
+    return unstage(target.pair, target.hunk);
   }
   const [originalDoc, modifiedDoc] = await documentsOf(target.pair);
   const originalLines = linesOf(originalDoc);
@@ -228,7 +270,7 @@ export function registerDiffRevert(): Disposable {
   const updateContext = async (): Promise<void> => {
     const current = ++generation;
     const input = window.tabGroups.activeTabGroup.activeTab?.input;
-    const canRevert = input instanceof TabInputTextDiff && isWritable(input.modified);
+    const canRevert = input instanceof TabInputTextDiff && revertKindOf(input) !== undefined;
     const canCompare = (await compareTargetOf(input)) !== undefined;
     if (current === generation) {
       await commands.executeCommand('setContext', DIFF_REVERT_CONTEXT.canRevert, canRevert);

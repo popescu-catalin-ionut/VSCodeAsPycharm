@@ -62,21 +62,25 @@ export function checkRef(ref: string): string {
   return ref;
 }
 
-/** All of a stream's bytes, decoded as UTF-8 at the end, so a character split across two chunks stays whole. */
-export function readAll(stream: NodeJS.ReadableStream): Promise<string> {
+function readBytes(stream: NodeJS.ReadableStream): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     stream.on('data', (data: Buffer | string) => chunks.push(typeof data === 'string' ? Buffer.from(data) : data));
     stream.on('error', reject);
-    stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
   });
 }
 
-/** Runs git (no shell) in workDir; input, if given, is written to its stdin. */
-export function exec(workDir: string, args: string[], input?: string): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
+/** All of a stream's bytes, decoded as UTF-8 at the end, so a character split across two chunks stays whole. */
+export async function readAll(stream: NodeJS.ReadableStream): Promise<string> {
+  return (await readBytes(stream)).toString('utf8');
+}
+
+/** Runs git (no shell) in workDir and returns its output as bytes; input, if given, is written to its stdin. */
+export function execBytes(workDir: string, args: string[], input?: string | Buffer): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
     const git = child_process.spawn('git', args, { cwd: workDir, windowsHide: true });
-    const stdout = readAll(git.stdout);
+    const stdout = readBytes(git.stdout);
     const stderr = readAll(git.stderr);
     git.on('error', reject);
     git.on('close', async (code) => {
@@ -90,6 +94,11 @@ export function exec(workDir: string, args: string[], input?: string): Promise<s
     git.stdin.on('error', () => undefined); // git may exit before reading everything; the exit code tells.
     git.stdin.end(input ?? '');
   });
+}
+
+/** Runs git (no shell) in workDir; input, if given, is written to its stdin. */
+export async function exec(workDir: string, args: string[], input?: string): Promise<string> {
+  return (await execBytes(workDir, args, input)).toString('utf8');
 }
 
 /** The repository's top folder for a file, or "" when it is not in a repository. */

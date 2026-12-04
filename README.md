@@ -13,7 +13,7 @@ It merges six extensions and plugins, each reviewed line by line (the first two 
 | **Python Doc Links** | [rufatpro/plugins `jetbrains/py-doc-links`](https://github.com/rufatpro/plugins/tree/main/jetbrains/py-doc-links) 0.2.10 (MIT, licence in `resources/pyDocLinks/`), a JetBrains plugin rewritten in TypeScript from commit `bae1de9` into `src/pyDocLinks/` | **Ctrl+Click** on `file.py` and Sphinx references (`:py:func:`, `:class:`, ...) in docstrings and comments |
 | **PyCharm-style Debug panel** | our own, in `src/debugPanel/` | PyCharm's Debug tool window: session tabs, Threads & Variables, Console, the debug toolbar |
 | **Git Blame Annotations** | [lkqm/vscode-gitblame-annotations](https://github.com/lkqm/vscode-gitblame-annotations) 0.5.3 (MIT, licence in `resources/gitBlame/`), ported at commit `cc2c600` into `src/gitBlame/` | PyCharm's *Annotate with Git Blame*: date and author of each line in the gutter, the commit on hover, line history |
-| **PyCharm-style diff** | our own, in `src/diffRevert/` | **≫ Revert** on each change of a diff, and *Compare with Your Version* to edit the right side of a commit's diff |
+| **PyCharm-style diff** | our own, in `src/diffRevert/` | **≫ Revert** on each change of a diff, **≫ Unstage** on each block of a staged diff, and *Compare with Your Version* to edit the right side of a commit's diff |
 
 Our changes on top of upstream: the extension ID is `catalinpop.aspycharm` (so the Marketplace never auto-updates it
 over our build), the Refresh Explorer menu entry, and these fixes (each with a test that fails on upstream's code):
@@ -271,7 +271,8 @@ has two read-only sides, so nothing can be edited or taken back. Our own code, i
 | Where | What it does |
 |---|---|
 | **≫ Revert** / **≫ Restore** / **≫ Remove** above each change on the left side | Copies that change into the right side: replaced lines are put back, deleted lines restored, added lines removed. Shown when the right side is a file you can edit (the working tree diff, *Compare with Your Version*, Compare Folders diffs). The file is changed in the editor, not saved: **Ctrl+Z** undoes it, **Ctrl+S** keeps it |
-| Right-click in a diff > **Diff: Revert Change (take the left side)** | The same, for the change under the cursor (either side) |
+| **≫ Unstage** above each change of a *Staged Changes* diff (Source Control > Staged Changes > a file: `HEAD ↔ Index`) | Puts HEAD's version of that block back into the index: only that block is unstaged, your file is not changed. Git's own index entry is rewritten (`git hash-object` + `git update-index`), byte for byte: line endings and non-UTF-8 text of the other lines stay as they were. A staged rename takes HEAD's lines from the old name. A click on a block that is no longer staged as shown changes nothing |
+| Right-click in a diff > **Diff: Revert Change (take the left side)** | The same, for the change under the cursor (either side); in a Staged Changes diff it unstages it |
 | **Compare with Your Version** (pencil button in the title bar of a read-only diff or of a file at a revision) | Opens the left (older) revision against your local file, so the right side is editable and has the ≫ lenses. The tab is titled `file.py (1234abcd) ↔ Your version` |
 
 The lenses are CodeLens, so AsPycharm changes the default of VS Code's `diffEditor.codeLens` to on; other extensions'
@@ -281,7 +282,12 @@ sides, does the same as ≫ Revert. Changes are found with a line diff (Myers); 
 lines) the whole differing middle is one change. A diff opened in VS Code's multi-file diff editor (a whole commit) is
 not covered: open the file's own diff from it.
 
-Tests: `src/test/suite/diffRevert.test.ts`, in real diff editors (a revision provider stands in for git).
+In Source Control, a file under **Changes** opens as `Index ↔ your file`, so ≫ Revert there edits your file (it takes
+the staged or committed lines back); a file under **Staged Changes** opens as `HEAD ↔ Index`, with ≫ Unstage, and the
+pencil button opens it as `HEAD ↔ Your version` instead.
+
+Tests: `src/test/suite/diffRevert.test.ts`, in real diff editors (a revision provider stands in for git) and real git
+repositories for ≫ Unstage.
 
 ## Install on a machine (no Node needed)
 

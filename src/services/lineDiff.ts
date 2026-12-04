@@ -106,6 +106,33 @@ export function applyHunk(original: readonly string[], modified: readonly string
   ];
 }
 
+interface TextLine {
+  text: string;
+  separator: string;
+}
+
+function splitKeepingSeparators(text: string): TextLine[] {
+  const parts = text.split(/(\r\n|\r|\n)/);
+  const lines: TextLine[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    lines.push({ text: parts[i], separator: parts[i + 1] ?? '' });
+  }
+  return lines;
+}
+
+/** Like applyHunk, on whole texts: every line keeps its own line ending, so nothing else in the text changes. */
+export function applyHunkToText(original: string, modified: string, hunk: LineHunk): string {
+  const originalLines = splitKeepingSeparators(original);
+  const modifiedLines = splitKeepingSeparators(modified);
+  const fallback = [...modifiedLines, ...originalLines].find((l) => l.separator)?.separator ?? '\n';
+  const lines = [
+    ...modifiedLines.slice(0, hunk.modifiedStart),
+    ...originalLines.slice(hunk.originalStart, hunk.originalEnd),
+    ...modifiedLines.slice(hunk.modifiedEnd),
+  ];
+  return lines.map((l, i) => l.text + (l.separator || (i < lines.length - 1 ? fallback : ''))).join('');
+}
+
 /** The hunk on a line of one side; an empty range (lines only on the other side) also owns the line just above it. */
 export function hunkAtLine(hunks: readonly LineHunk[], side: DiffSide, line: number): LineHunk | undefined {
   const range = (h: LineHunk): [number, number] =>

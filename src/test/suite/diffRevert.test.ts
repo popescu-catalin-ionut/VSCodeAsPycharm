@@ -1,14 +1,18 @@
 import * as assert from 'assert';
+import * as child_process from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
   commands, extensions, Position, Selection, TabInputTextDiff, TextDocument, Uri, window, workspace, WorkspaceEdit,
 } from 'vscode';
-import { applyHunk, diffLines, hunkAtLine, isLineHunk, LineHunk, splitLines } from '../../services/lineDiff';
+import {
+  applyHunk, applyHunkToText, diffLines, hunkAtLine, isLineHunk, LineHunk, splitLines,
+} from '../../services/lineDiff';
+import { parseGitQuery } from '../../diffRevert/gitIndex';
 import { minimalReplacement } from '../../utils/text';
 import {
-  compareTargetOf, compareTitle, DIFF_REVERT_COMMANDS, DiffRevertCodeLensProvider, localFileOf,
+  compareTargetOf, compareTitle, DIFF_REVERT_COMMANDS, DiffRevertCodeLensProvider, localFileOf, revertKindOf,
 } from '../../diffRevert/provider';
 
 const hunk = (originalStart: number, originalEnd: number, modifiedStart: number, modifiedEnd: number): LineHunk =>
@@ -289,5 +293,122 @@ suite('Diff revert: in a real diff editor', function () {
     const base = Uri.from({ scheme: 'git', path: local.path, query: JSON.stringify({ path: local.fsPath, ref: SHA }) });
     assert.strictEqual(compareTitle({ base, local }), 'x.py (12345678) ↔ Your version');
     assert.strictEqual(compareTitle({ base: base.with({ query: '' }), local }), 'x.py (git) ↔ Your version');
+  });
+});
+
+suite('Diff revert: a staged diff from Source Control (HEAD ↔ Index)', function () {
+  this.timeout(30000);
+  let repo: string;
+
+  const git = (...args: string[]): string =>
+    child_process.execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: repo })
+      .toString('latin1');
+  const gitUri = (file: string, ref: string): Uri => {
+    const local = Uri.file(path.join(repo, file));
+    return local.with({ scheme: 'git', query: JSON.stringify({ path: local.fsPath, ref }) });
+  };
+  const stagedHunks = (headFile: string, file: string): LineHunk[] =>
+    diffLines(splitLines(git('cat-file', 'blob', `HEAD:${headFile}`)), splitLines(git('cat-file', 'blob', `:${file}`)));
+  const unstage = (headFile: string, file: string, change: LineHunk): Thenable<unknown> =>
+    commands.executeCommand(DIFF_REVERT_COMMANDS.revertChange, gitUri(headFile, 'HEAD'), gitUri(file, ''), change);
+
+  setup(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'aspycharm-index-'));
+    git('init', '-q');
+    git('config', 'core.autocrlf', 'false');
+  });
+
+  teardown(() => {
+    try { fs.rmSync(repo, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* temp */ }
+  });
+
+  test('which diffs ≫ can change: your file, or the index of a staged diff; never two commits', () => {
+    const head = gitUri('a.py', 'HEAD');
+    assert.strictEqual(revertKindOf({ original: head, modified: gitUri('a.py', '') }), 'index');
+    assert.strictEqual(revertKindOf({ original: head, modified: Uri.file(path.join(repo, 'a.py')) }), 'file');
+    assert.strictEqual(revertKindOf({ original: gitUri('a.py', `${SHA}~1`), modified: gitUri('a.py', SHA) }), undefined);
+    assert.strictEqual(revertKindOf({ original: gitUri('a.py', '~'), modified: gitUri('a.py', '') }), undefined);
+    assert.strictEqual(revertKindOf({ original: head.with({ query: 'x' }), modified: gitUri('a.py', '') }), undefined);
+  });
+
+  test('git URIs name the file and the ref (the index is "")', () => {
+    assert.deepStrictEqual(parseGitQuery(JSON.stringify({ path: 'C:\\r\\a.py', ref: '' })), { file: 'C:\\r\\a.py', ref: '' });
+    assert.strictEqual(parseGitQuery('{"ref":"HEAD"}'), undefined);
+    assert.strictEqual(parseGitQuery('{"path":"x","ref":3}'), undefined);
+    assert.strictEqual(parseGitQuery('nope'), undefined);
+  });
+
+  test('≫ Unstage puts that block of HEAD back into the index; the other block and your file stay as they are', async () => {
+    const file = path.join(repo, 'f.txt');
+    fs.writeFileSync(file, 'one\r\ntwo\nthree\nfour\n');
+    git('add', 'f.txt');
+    git('commit', '-q', '-m', 'first');
+    fs.writeFileSync(file, 'one\r\nTWO\nthree\nFOUR\n');
+    git('add', 'f.txt');
+    fs.writeFileSync(file, 'one\r\nTWO\nthree\nFOUR\nnot staged\n');
+    const [first] = stagedHunks('f.txt', 'f.txt');
+    assert.strictEqual(await unstage('f.txt', 'f.txt', first), true);
+    assert.strictEqual(git('cat-file', 'blob', ':f.txt'), 'one\r\ntwo\nthree\nFOUR\n');
+    assert.strictEqual(fs.readFileSync(file, 'latin1'), 'one\r\nTWO\nthree\nFOUR\nnot staged\n');
+    assert.strictEqual(git('diff', '--cached', '--numstat').trim(), '1\t1\tf.txt');
+  });
+
+  test('a block clicked after the index changed unstages nothing', async () => {
+    const file = path.join(repo, 'g.txt');
+    fs.writeFileSync(file, 'a\nb\n');
+    git('add', 'g.txt');
+    git('commit', '-q', '-m', 'first');
+    fs.writeFileSync(file, 'a\nB\n');
+    git('add', 'g.txt');
+    const [change] = stagedHunks('g.txt', 'g.txt');
+    fs.writeFileSync(file, 'top\na\nB\n');
+    git('add', 'g.txt');
+    assert.strictEqual(await unstage('g.txt', 'g.txt', change), false);
+    assert.strictEqual(git('cat-file', 'blob', ':g.txt'), 'top\na\nB\n');
+  });
+
+  test('a staged rename: HEAD\'s lines come from the old name, and bytes that are not UTF-8 survive', async () => {
+    fs.writeFileSync(path.join(repo, 'old.txt'), Buffer.from('caf\xe9\nkeep\nend\n', 'latin1'));
+    git('add', 'old.txt');
+    git('commit', '-q', '-m', 'first');
+    git('mv', 'old.txt', 'new.txt');
+    fs.writeFileSync(path.join(repo, 'new.txt'), Buffer.from('caf\xe9\nchanged\nend\n', 'latin1'));
+    git('add', 'new.txt');
+    const [change] = stagedHunks('old.txt', 'new.txt');
+    assert.strictEqual(await unstage('old.txt', 'new.txt', change), true);
+    assert.strictEqual(git('cat-file', 'blob', ':new.txt'), 'caf\xe9\nkeep\nend\n');
+  });
+
+  test('a file that is not staged reports why instead of changing anything', async () => {
+    fs.writeFileSync(path.join(repo, 'h.txt'), 'a\n');
+    assert.strictEqual(await unstage('h.txt', 'h.txt', { originalStart: 0, originalEnd: 1, modifiedStart: 0, modifiedEnd: 1 }), false);
+  });
+});
+
+suite('Diff revert: putting one block back into a text, byte for byte', () => {
+  test('every other line keeps its own line ending', () => {
+    const original = 'a\r\nb\nc\r\n';
+    const modified = 'a\r\nB\nc\r\n';
+    const [change] = diffLines(splitLines(original), splitLines(modified));
+    assert.strictEqual(applyHunkToText(original, modified, change), original);
+  });
+
+  test('lines added after a last line without a newline get one, so two lines never merge', () => {
+    const [change] = diffLines(splitLines('a\nb'), splitLines('a'));
+    assert.strictEqual(applyHunkToText('a\nb', 'a', change), 'a\nb');
+    assert.strictEqual(applyHunkToText('x\r\ny\r\n', 'x', diffLines(['x', 'y', ''], ['x'])[0]), 'x\r\ny\r\n');
+  });
+
+  test('reverting every block gives the original lines back (random edits, mixed line endings)', () => {
+    const next = random(7);
+    for (let round = 0; round < 100; round++) {
+      const ending = (): string => (next() < 0.5 ? '\n' : '\r\n');
+      const lines = Array.from({ length: Math.floor(next() * 20) }, (_, i) => `l${i % 5}`);
+      const original = lines.map((l) => l + ending()).join('');
+      const modified = mutate(lines, next).map((l) => l + ending()).join('');
+      const text = diffLines(splitLines(original), splitLines(modified)).reverse()
+        .reduce((current, h) => applyHunkToText(original, current, h), modified);
+      assert.deepStrictEqual(splitLines(text), splitLines(original), `round ${round}`);
+    }
   });
 });
